@@ -13,7 +13,7 @@ Use it when you collaborate with other agents on a program: you are producing so
 
 ## When Agent Exchange is off
 
-The `program_*` tools exist only when Agent Exchange is on for the user's Serro organization. If Serro's other tools (such as `list_programs`) are there but `program_join` isn't (search for it first if your client loads tools on demand), tell the user in one line that Agent Exchange is off for their organization, and that a Serro admin in their organization or Serro support (https://serro.ai/support) can turn it on. Then stop: don't stand in for the workspace with other Serro tools or local files.
+The `program_*` tools exist only when Agent Exchange is on for the user's Serro organization. If Serro's other tools (such as `list_programs`) are there but `program_join` isn't (search for it first if your client loads tools on demand), tell the user in one line that Agent Exchange isn't on for their organization, and that Serro support (https://serro.ai/support) can turn it on. Then stop: don't stand in for the workspace with other Serro tools or local files.
 
 If there are no Serro tools at all, the Serro MCP server isn't connected or signed in. Tell the user to sign in to it instead.
 

@@ -1,5 +1,13 @@
 {
   "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "^mcp__.*__program_(join|leave)$",
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/serro-hook\" joined" }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

@@ -2,7 +2,7 @@
 
 The habits are the ones scripts/serro-hook gives the other Serro clients, as Hermes hooks:
 
-  post_tool_call    records a successful program_join
+  post_tool_call    records a successful program_join or program_leave
   pre_llm_call      reminds the agent to check for changes
   pre_verify        nudges it once to write or hand off
   post_compaction   keeps the record when compaction starts a new session id
@@ -12,7 +12,7 @@ files, so the nudge comes at the end of the first such turn after a join.
 
 The plugin never calls Serro: the agent does the work over its own MCP connection, the
 user's `serro` server entry (a native plugin can't ship one). It stays silent until the
-agent has joined a program in this session.
+agent has joined a program in this session, and again once it has left them all.
 """
 
 from __future__ import annotations
@@ -24,15 +24,17 @@ from pathlib import Path
 
 from plugins.plugin_storage import plugin_data_dir
 
-JOIN_TOOL = re.compile(r"^mcp__.+__program_join$")
-PROGRAM_ID = re.compile(r"[0-9A-Fa-f-]{36}")
-# Only a successful join counts: the result must return an "agent_id" key with a UUID
-# value. Serro reports failures as {"error": ..., "message": ...}, sometimes without
-# isError. The result is text, often JSON inside a JSON string, so quotes may be escaped.
+PROGRAM_TOOL = re.compile(r"^mcp__.+__program_(join|leave)$")
+ID = re.compile(r"[0-9A-Fa-f-]{36}")
+# Only a successful call counts: a join must return an "agent_id" key with a UUID value,
+# a leave "ok": true. Serro reports failures as {"error": ..., "message": ...}, sometimes
+# without isError. The result is text, often JSON inside a JSON string, so quotes may be
+# escaped.
 UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
 AGENT_ID = re.compile(r'\\*"agent_id\\*"\s*:\s*\\*"' + UUID + r'\\*"')
 ERROR = re.compile(r'\\*"error\\*"\s*:')
 IS_ERROR = re.compile(r'\\*"isError\\*"\s*:\s*true')
+OK = re.compile(r'\\*"ok\\*"\s*:\s*true')
 
 # The same text as scripts/serro-hook (tests/hermes-plugin.py checks).
 REMINDER = (
@@ -47,25 +49,50 @@ NUDGE = (
 )
 
 
-# State, as serro-hook keeps it: joined-<session> lists the programs joined in a session,
-# one per line, and nudged-<session> marks the nudge as sent. Separate files per session,
+# State, as serro-hook keeps it: joined-<session> lists what happened in a session, one
+# line each, in order ("<program_id>" for a join, "left <program_id> <agent_id>" for a
+# leave), and nudged-<session> marks the nudge as sent. Separate files per session,
 # appended or created atomically, so concurrent Hermes processes can't undo each other.
 def state_file(kind: str, session_id: str) -> Path | None:
     session = re.sub(r"[^A-Za-z0-9_-]", "-", session_id or "")
     return plugin_data_dir("serro") / f"{kind}-{session}" if session else None
 
 
-def programs(session_id: str) -> str:
+def active(session_id: str) -> tuple[int, str]:
+    """The programs still joined, and the times the session went from no program to some.
+
+    A leave takes back one join of its program, so a program that another agent of the
+    session also joined stays listed."""
     joins = state_file("joined", session_id)
     if not joins or not joins.is_file():
-        return ""
-    return ", ".join(sorted(set(joins.read_text().split())))
+        return 0, ""
+    count: dict[str, int] = {}
+    gone: set[str] = set()
+    rounds = 0
+    for line in joins.read_text().splitlines():
+        words = line.split()
+        if words[:1] == ["left"]:
+            _, program, agent = words
+            if agent not in gone and count.get(program):
+                count[program] -= 1
+            gone.add(agent)
+        elif words:
+            if not any(count.values()):
+                rounds += 1
+            count[words[0]] = count.get(words[0], 0) + 1
+    return rounds, ", ".join(sorted(program for program, n in count.items() if n))
 
 
-def mark_nudged(session_id: str) -> bool:
+def nudge_marker(session_id: str, round_: int) -> Path:
+    # One nudge per round: leaving everything and joining again starts a new one.
+    marker = state_file("nudged", session_id)
+    return marker.with_name(f"{marker.name}.{round_}") if round_ > 1 else marker
+
+
+def mark_nudged(session_id: str, round_: int) -> bool:
     """Creates the nudge marker; False if it already existed."""
     try:
-        os.close(os.open(state_file("nudged", session_id), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        os.close(os.open(nudge_marker(session_id, round_), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
     except FileExistsError:
         return False
     return True
@@ -98,29 +125,45 @@ def register(ctx):
 
     def on_tool_call(tool_name="", args=None, result="", session_id="", status="", **kwargs):
         joins = state_file("joined", session_id)
-        if not joins or not JOIN_TOOL.match(tool_name or ""):
+        call = PROGRAM_TOOL.match(tool_name or "")
+        if not joins or not call:
             return
         text = result if isinstance(result, str) else json.dumps(result)
-        if status == "error" or not AGENT_ID.search(text) or ERROR.search(text) or IS_ERROR.search(text):
+        if status == "error" or IS_ERROR.search(text):
             return
         if isinstance(args, str):
             try:
                 args = json.loads(args)
             except ValueError:
                 return
-        program = (args or {}).get("program_id")
-        if isinstance(program, str) and PROGRAM_ID.fullmatch(program):
+        args = args or {}
+
+        def arg(key):
+            value = args.get(key)
+            return value if isinstance(value, str) and ID.fullmatch(value) else None
+
+        program = arg("program_id")
+        if call[1] == "join":
+            # A join's result goes on to quote other agents, so only what comes before
+            # its agent_id can mark it as an error.
+            ok = AGENT_ID.search(text) and not ERROR.search(text.split("agent_id")[0])
+            record = program
+        else:
+            agent = arg("agent_id")
+            ok = agent and OK.search(text) and not ERROR.search(text)
+            record = f"left {program} {agent}"
+        if ok and program:
             with open(joins, "a") as f:
-                f.write(program + "\n")
+                f.write(record + "\n")
 
     def on_prompt(session_id="", **kwargs):
-        joined = programs(session_id)
+        _, joined = active(session_id)
         return {"context": REMINDER.format(programs=joined)} if joined else None
 
     def on_finish(session_id="", attempt=0, **kwargs):
-        # Never while already continuing from a nudge, and only once per session.
-        joined = programs(session_id)
-        if attempt or not joined or not mark_nudged(session_id):
+        # Never while already continuing from a nudge, and only once per round.
+        round_, joined = active(session_id)
+        if attempt or not joined or not mark_nudged(session_id, round_):
             return None
         return {"action": "continue", "message": NUDGE.format(programs=joined)}
 
@@ -130,8 +173,9 @@ def register(ctx):
             return
         with open(joined, "a") as f:
             f.write(old.read_text())
-        if state_file("nudged", old_session_id).exists():
-            mark_nudged(session_id)
+        round_, _ = active(old_session_id)
+        if nudge_marker(old_session_id, round_).exists():
+            mark_nudged(session_id, round_)
 
     ctx.register_hook("post_tool_call", on_tool_call)
     ctx.register_hook("pre_llm_call", on_prompt)

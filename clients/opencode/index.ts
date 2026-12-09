@@ -3,13 +3,13 @@
 // The habits come from the serro-hook script that every Serro client shares.
 // This plugin only feeds it opencode's events, as JSON on stdin:
 //
-//   tool execute.after         records a successful program_join
+//   tool execute.after         records a successful program_join or program_leave
 //   session prompt, context    reminds the agent to check for changes
 //   session experimental.idle  nudges it once to write or hand off
 //
 // The script prints text for the agent and never calls Serro: the agent does
 // the work over its own MCP connection. It stays silent until the agent has
-// joined a program in this session.
+// joined a program in this session, and again once it has left them all.
 
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -109,7 +109,7 @@ export default Plugin.define({
 		});
 
 		await ctx.tool.hook("execute.after", async (event) => {
-			if (event.status !== "completed" || !/program_join$/.test(event.tool)) return;
+			if (event.status !== "completed" || !/program_(join|leave)$/.test(event.tool)) return;
 			// tool_response goes last: the script reads the result from there to the end.
 			await runHook("joined", {
 				session_id: event.sessionID,

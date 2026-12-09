@@ -4,13 +4,18 @@
 #
 # Usage: serro-hook joined|prompt|stop [claude|cursor|codex|pi|antigravity|opencode|copilot]   (hook input JSON on stdin)
 #
-#   joined  after an MCP tool call: records a successful program_join
+#   joined  after an MCP tool call: records a successful program_join or
+#           program_leave
 #   prompt  before each prompt: reminds the agent to check for changes
 #   stop    when the agent stops: nudges it once to write or hand off
 #
-# Silent until the agent has joined a Serro program in this session. The
-# program comes from the agent's own program_join call, never from the repo:
-# one repo can belong to many programs.
+# Silent until the agent has joined a Serro program in this session, and again
+# once it has left every program it joined. The program comes from the agent's
+# own program_join call, never from the repo: one repo can belong to many
+# programs.
+#
+# State, per session: joined-<session> lists what happened, one line each, in
+# order: "<program_id>" for a join, "left <program_id> <agent_id>" for a leave.
 
 event="$1"
 client="${2:-claude}"
@@ -32,86 +37,112 @@ mkdir -p "$state" 2>/dev/null
 joins="$state/joined-$session"
 pending="$state/pending-$session"
 
-# Only a successful join counts: the result must return an "agent_id" key
-# with a UUID value. Serro reports failures as {"error": ..., "message": ...},
-# sometimes without isError, and tool_input text could mention agent_id too.
-succeeded() {
-	printf '%s' "$1" |
-		grep -q '\\*"agent_id\\*"[[:space:]]*:[[:space:]]*\\*"[0-9A-Fa-f]\{8\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{12\}\\*"' &&
-		! printf '%s' "$1" | grep -q '\\*"error\\*"[[:space:]]*:' &&
-		! printf '%s' "$1" | grep -q '\\*"isError\\*"[[:space:]]*:[[:space:]]*true'
+# Only a successful call counts: a join must return an "agent_id" key with a
+# UUID value, a leave "ok": true. Serro reports failures as {"error": ...,
+# "message": ...}, sometimes without isError, and tool_input text could mention
+# agent_id too. A join's result goes on to quote other agents, so only what
+# comes before its agent_id can mark it as an error.
+succeeded() { # <state line> <result>
+	case "$1" in
+	left\ *)
+		printf '%s' "$2" | grep -q '\\*"ok\\*"[[:space:]]*:[[:space:]]*true' || return 1
+		head=$2
+		;;
+	*)
+		printf '%s' "$2" |
+			grep -q '\\*"agent_id\\*"[[:space:]]*:[[:space:]]*\\*"[0-9A-Fa-f]\{8\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{4\}-[0-9A-Fa-f]\{12\}\\*"' || return 1
+		head=${2%%agent_id*}
+		;;
+	esac
+	! printf '%s' "$head" | grep -q '\\*"error\\*"[[:space:]]*:' &&
+		! printf '%s' "$2" | grep -q '\\*"isError\\*"[[:space:]]*:[[:space:]]*true'
+}
+
+# Whether the hook input is a call of the MCP tool $1. tool_input may be an
+# object or a JSON string. Antigravity calls MCP tools through call_mcp_tool,
+# naming the tool in toolCall.args.ToolName.
+called() {
+	printf '%s' "$input" | grep -q "\"tool_name\"[[:space:]]*:[[:space:]]*\"[^\"]*$1\"" ||
+		{ [ "$client" = antigravity ] &&
+			printf '%s' "$input" | grep -Eq "\"(name|ToolName)\"[[:space:]]*:[[:space:]]*\"[^\"]*$1\""; }
+}
+
+# The UUID the call's own arguments give for the key $1 (after tool_input, or
+# toolCall in Antigravity). Text that merely mentions one, in the user's message
+# or in another argument such as working_on, sits inside a JSON string, so its
+# quotes carry one more level of escaping than the key's: Cursor's arguments are
+# a JSON string themselves (\"program_id\"), the other clients' an object
+# ("program_id").
+argument() {
+	case "$client" in
+	cursor) q='\\"' ;;
+	*) q='"' ;;
+	esac
+	printf '%s' "$input" | sed -nE 's/.*"(tool_input|toolCall)"[[:space:]]*:(.*)/\2/p' |
+		grep -oE "[^\\\\]$q$1$q[[:space:]]*:[[:space:]]*$q[0-9A-Fa-f-]{36}$q" |
+		head -n 1 | grep -oE '[0-9A-Fa-f-]{36}'
 }
 
 if [ "$event" = joined ]; then
-	# tool_input may be an object or a JSON string, so allow escaped quotes.
-	# Antigravity calls MCP tools through call_mcp_tool, naming the tool in
-	# toolCall.args.ToolName.
-	printf '%s' "$input" | grep -q '"tool_name"[[:space:]]*:[[:space:]]*"[^"]*program_join"' ||
-		{ [ "$client" = antigravity ] &&
-			printf '%s' "$input" | grep -Eq '"(name|ToolName)"[[:space:]]*:[[:space:]]*"[^"]*program_join"'; } || exit 0
-	# The program is the program_id key of the call's own arguments (after
-	# tool_input, or toolCall in Antigravity). Text that merely mentions one,
-	# in the user's message or in another argument such as working_on, sits
-	# inside a JSON string, so its quotes carry one more level of escaping than
-	# the key's: Cursor's arguments are a JSON string themselves (\"program_id\"),
-	# the other clients' an object ("program_id").
-	case "$client" in
-	cursor) key='[^\\]\\"program_id\\"[[:space:]]*:[[:space:]]*\\"[0-9A-Fa-f-]{36}\\"' ;;
-	*) key='[^\\]"program_id"[[:space:]]*:[[:space:]]*"[0-9A-Fa-f-]{36}"' ;;
-	esac
-	id=$(printf '%s' "$input" | sed -nE 's/.*"(tool_input|toolCall)"[[:space:]]*:(.*)/\2/p' |
-		grep -oE "$key" | head -n 1 | grep -oE '[0-9A-Fa-f-]{36}')
-	[ -n "$id" ] || exit 0
+	if called program_join; then
+		record=$(argument program_id)
+	elif called program_leave; then
+		program=$(argument program_id)
+		agent=$(argument agent_id)
+		[ -n "$program" ] && [ -n "$agent" ] || exit 0
+		record="left $program $agent"
+	else
+		exit 0
+	fi
+	[ -n "$record" ] || exit 0
 	# Antigravity sends no result, and writes it to the transcript only after
-	# this hook: the join waits in pending-<session> with the call's stepIdx
-	# until a later hook finds that step (below). A non-empty "error" means
-	# the call itself failed.
+	# this hook: the call waits in pending-<session> with its stepIdx until a
+	# later hook finds that step (below). A non-empty "error" means the call
+	# itself failed.
 	if [ "$client" = antigravity ]; then
 		[ -z "$(field error)" ] || exit 0
 		step=$(printf '%s' "$input" | sed -n 's/.*"stepIdx"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
-		[ -n "$step" ] && echo "$id $step" >>"$pending"
+		[ -n "$step" ] && echo "$step $record" >>"$pending"
 		exit 0
 	fi
 	# Cursor sends the result as the JSON string result_json (quotes escaped);
-	# Codex sends tool_response, an object that comes after tool_input, and so
-	# does VS Code's own agent; Copilot's CLI agent calls it tool_result.
+	# Claude Code and Codex send tool_response, which comes after tool_input, and
+	# so does VS Code's own agent; Copilot's CLI agent calls it tool_result.
 	result=$(printf '%s' "$input" |
 		sed -n 's/.*"result_json"[[:space:]]*:[[:space:]]*"\([^"\\]*\(\\.[^"\\]*\)*\)".*/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_response"[[:space:]]*:\(.*\)/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_result"[[:space:]]*:\(.*\)/\1/p')
-	succeeded "$result" && echo "$id" >>"$joins"
+	succeeded "$record" "$result" && echo "$record" >>"$joins"
 	exit 0
 fi
 
-# Antigravity joins waiting for their result: settle each one whose step the
+# Antigravity calls waiting for their result: settle each one whose step the
 # transcript now has, and keep the rest waiting.
 if [ -s "$pending" ]; then
 	transcript=$(field transcriptPath)
-	while read -r id step; do
+	while read -r step record; do
 		result=$(grep "^{\"step_index\":$step," "$transcript" 2>/dev/null | tail -n 1)
 		if [ -z "$result" ]; then
-			echo "$id $step"
-		elif succeeded "$result"; then
-			echo "$id" >>"$joins"
+			echo "$step $record"
+		elif succeeded "$record" "$result"; then
+			echo "$record" >>"$joins"
 		fi
 	done <"$pending" >"$pending.new"
 	mv "$pending.new" "$pending"
 fi
 
-# Programs joined in this session: recorded joins, plus, in Claude Code,
-# program_join calls in the transcript ("name":"mcp__<server>__program_join").
-# Tool listings name every tool, so only the call counts.
-transcript=
-[ "$client" = claude ] && transcript=$(field transcript_path)
-programs=$(
-	{
-		[ -f "$joins" ] && cat "$joins"
-		[ -n "$transcript" ] && [ -f "$transcript" ] &&
-			grep -E '"name"[[:space:]]*:[[:space:]]*"mcp__[^"]*__program_join"' "$transcript" |
-			sed -n 's/.*"program_id"[[:space:]]*:[[:space:]]*"\([0-9A-Fa-f-]*\)".*/\1/p'
-	} | sort -u | tr '\n' ' ' | sed 's/ $//; s/ /, /g'
-)
-[ -n "$programs" ] || exit 0
+# The programs still joined, replaying joined-<session>. A leave takes back one
+# join of its program, so a program that another agent of this session also
+# joined stays listed. The round counts the times the session went from no
+# program to some.
+active=$([ -f "$joins" ] && awk '
+	$1 == "left" { if (!gone[$3]++ && n[$2]) { n[$2]--; total-- }; next }
+	NF { if (!total++) round++; n[$1]++ }
+	END { for (p in n) if (n[p]) print round, p }
+' "$joins" | sort -k 2)
+[ -n "$active" ] || exit 0
+round=${active%% *}
+programs=$(printf '%s\n' "$active" | sed 's/^[0-9]* //' | tr '\n' ' ' | sed 's/ $//; s/ /, /g')
 
 case "$client" in
 claude) handoff=serro:handoff ;;
@@ -142,7 +173,10 @@ stop)
 	[ -z "$status" ] || [ "$status" = completed ] || exit 0
 	reason=$(field terminationReason)
 	[ -z "$reason" ] || [ "$reason" = NO_TOOL_CALL ] || exit 0
+	# Once per session, and once more each time the agent joins again after
+	# leaving everything.
 	marker="$state/nudged-$session"
+	[ "$round" -gt 1 ] && marker="$marker.$round"
 	[ -e "$marker" ] && exit 0
 	: >"$marker" 2>/dev/null
 	nudge="Serro: before stopping, if this session produced something other agents on Serro program $programs need (a plan, a decision, a gotcha) or left work unfinished, write it to the Agent Exchange workspace now (for unfinished work, use the $handoff skill). If not, stop without writing anything."

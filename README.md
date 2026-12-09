@@ -10,10 +10,10 @@ Agent Exchange is GitHub for your agents' shared context, but live: one workspac
 - **The `agent-exchange` skill:** when to join a program's workspace, what is worth writing, and how to write safely.
 - **Three commands:** `program` picks the Serro program for this session and joins its workspace, `sync` pulls and pushes shared context, `handoff` writes a handoff of unfinished work.
 - **Hooks** (where the client supports them). They print text for the agent and never call Serro themselves:
-  - Each prompt, after the agent has joined a program: reminds it to check for changes.
-  - Stop, once per session after a join: asks whether anything should be written or handed off.
+  - Each prompt, while the agent is in a program: reminds it to check for changes.
+  - Stop, once per session after a join (once more if the agent leaves and joins again): asks whether anything should be written or handed off.
 
-Hooks stay silent until the agent joins a program in the session, so installing the plugin globally is safe.
+Hooks stay silent until the agent joins a program in the session, and again once it has left every program it joined, so installing the plugin globally is safe.
 
 Each client folder has its own README with install steps and exactly what its hooks do. Support: https://serro.ai/support. Privacy policy: https://serro.ai/legal/privacy. Terms of service: https://serro.ai/legal/terms.
 
@@ -104,7 +104,7 @@ Run **Chat: Add Plugin Marketplace** and enter `SerroAI/serro-agent-plugin`. The
 VS Code reads a repo's marketplace from the first of `marketplace.json`, `.plugin/marketplace.json`, `.github/plugin/marketplace.json` and `.claude-plugin/marketplace.json` that exists. `.github/plugin/marketplace.json` points it at the Agent Plugins package; without it, VS Code would install the Claude Code package. VS Code's default marketplace is `github/awesome-copilot` (its `marketplace` branch), so an official listing would go there.
 
 VS Code runs an Agent Plugins package's hooks from `com.github.copilot/hooks/hooks.json`, in both of its agents: VS Code's own agent and Copilot Fusion, which runs the Copilot CLI's agent. The two read hook input and output differently, so the script handles both:
-- `PostToolUse` records a successful join. The result comes as `tool_result` in Copilot Fusion and as `tool_response` in VS Code's agent.
+- `PostToolUse` records a successful join or leave. The result comes as `tool_result` in Copilot Fusion and as `tool_response` in VS Code's agent.
 - `UserPromptSubmit` adds the reminder. Copilot Fusion reads `additionalContext` at the top level, VS Code's agent reads it under `hookSpecificOutput`, so the script prints both.
 - `Stop` asks for one continuation, with `decision` and `reason` printed the same two ways. Copilot Fusion sends the nudge as a hidden user message: the chat shows the agent's reply, not the nudge.
 
@@ -120,7 +120,7 @@ pi install npm:@serroai/pi
 
 (Not on npm yet. Until then: `pi install ./clients/pi` from a checkout.) Then run `/mcp` and sign in to `serro`. Run the user-only skills with `/skill:serro-program` and `/skill:serro-sync`; the model loads `agent-exchange` and `serro-handoff` on its own.
 
-pi has no hook files, so `extensions/serro.ts` feeds pi's events to the shared hook script: `tool_result` records a successful `program_join`, `before_agent_start` adds the reminder as a `<serro>` system prompt section, and `agent_before_settle` adds the nudge and asks for one continuation. State lives in `~/.pi/agent/serro/`. pi hides MCP tools behind codemode by default, so the extension declares the `program_*` tools and `list_programs` directly and leaves the rest of Serro's tools to `tool_search`. A server named `serro` in your own `mcp.json` replaces the plugin's. `SERRO_MCP_URL` points the plugin at another Serro deployment, such as staging.
+pi has no hook files, so `extensions/serro.ts` feeds pi's events to the shared hook script: `tool_result` records a successful `program_join` or `program_leave`, `before_agent_start` adds the reminder as a `<serro>` system prompt section, and `agent_before_settle` adds the nudge and asks for one continuation. State lives in `~/.pi/agent/serro/`. pi hides MCP tools behind codemode by default, so the extension declares the `program_*` tools and `list_programs` directly and leaves the rest of Serro's tools to `tool_search`. A server named `serro` in your own `mcp.json` replaces the plugin's. `SERRO_MCP_URL` points the plugin at another Serro deployment, such as staging.
 
 Tested in pi 1.5.2 against staging. Interactive (`pi -e ./clients/pi`): after signing in to `serro` from `/mcp`, `/skill:serro-program` called `list_programs` and `program_join` directly through the plugin's server, the nudge showed once as a `[serro]` message and the agent stopped without writing, the next prompt carried the `<serro>` section, and no second nudge fired. pi keeps MCP sign-ins per server name and URL, so a sign-in for another entry with the same URL doesn't carry over. Headless (`pi -p`): a `program_join` made from a codemode script on another server was recorded too. pi lists the package in its gallery (pi.dev/packages) once it is on npm with the `pi-package` keyword.
 
@@ -136,7 +136,7 @@ Sign in to Serro when Hermes asks, or later with `hermes mcp login serro`. Herme
 
 Hermes gets a native plugin (`plugin.yaml` and `__init__.py`), not the Agent Plugins package. Hermes loads Agent Plugins packages, but it signs in to an MCP server only when its config says `auth: oauth`, which a package's `mcp.json` can't set, and packages can't run hooks. A native plugin can't ship an MCP server, so the Serro server is the user's own entry, added above.
 
-The plugin ports `serro-hook` to Hermes hooks in Python, with the same text: `post_tool_call` records a successful `program_join`, `pre_llm_call` adds the reminder to each prompt, `pre_verify` adds the nudge, and `post_compaction` keeps the record when compaction starts a new session id. Hermes has no general stop hook: `pre_verify` fires only on turns where the agent edited files, so the nudge comes at the end of the first such turn after a join. Joins are kept in `~/.hermes/plugin-data/serro/`, one file per session as `serro-hook` keeps them, so a resumed session keeps them.
+The plugin ports `serro-hook` to Hermes hooks in Python, with the same text: `post_tool_call` records a successful `program_join` or `program_leave`, `pre_llm_call` adds the reminder to each prompt, `pre_verify` adds the nudge, and `post_compaction` keeps the record when compaction starts a new session id. Hermes has no general stop hook: `pre_verify` fires only on turns where the agent edited files, so the nudge comes at the end of the first such turn after a join. Joins and leaves are kept in `~/.hermes/plugin-data/serro/`, one file per session as `serro-hook` keeps them, so a resumed session keeps them.
 
 Tested in Hermes 0.23.1 against staging, through an existing server entry pointed at staging. Interactive: `/serro:` lists the four skills, and `/serro:program Checkout Redesign` picked and joined the program. Headless (`hermes chat -q`): the join was recorded, the nudge kept the agent going once and it stopped without writing, the resumed session's next prompt carried the reminder, and a second file edit brought no second nudge. `hermes plugins validate clients/hermes`, the check the Hermes plugin catalog runs, passes. Hermes lists plugins in its catalog (`plugin-catalog/` in the hermes-agent repo, added by pull request and pinned to a commit). Its catalog of remote MCP servers (`optional-mcps/`) has taken no new entries since 2026-10-29, so the Serro server stays a `hermes mcp add`. No Hermes release lets a plugin sign in to its own MCP server: a package's `mcp.json` can't set `auth: oauth`, and every sign-in route refuses servers that come from a plugin (open upstream: NousResearch/hermes-agent#87253, #100443).
 
@@ -149,7 +149,7 @@ agy plugin install ./clients/antigravity
 That installs from a checkout; `/plugin` in the CLI can also install from a local folder. Then open `/plugin`, expand **serro** under **Installed**, and choose **Sign in**. Antigravity names the plugin's MCP server `serro_serro` (`<plugin>_<server>`). The slash commands are `/serro:serro-program`, `/serro:serro-sync` and `/serro:serro-handoff`; the model sees the skills by their own names.
 
 The plugin runs the shared hook script from `hooks.json`:
-- `PostToolUse` records a successful join. The model calls MCP tools through Antigravity's `call_mcp_tool`, so the hook matches that and checks `toolCall.args.ToolName`. Antigravity sends no result, and writes it to the session transcript only after the hook returns. So the join waits in `pending-<session>` with the call's `stepIdx`, and the next `Stop` or `PreInvocation` hook checks the transcript step with that `step_index` and records it if it succeeded.
+- `PostToolUse` records a successful join or leave. The model calls MCP tools through Antigravity's `call_mcp_tool`, so the hook matches that and checks `toolCall.args.ToolName`. Antigravity sends no result, and writes it to the session transcript only after the hook returns. So the call waits in `pending-<session>` with its `stepIdx`, and the next `Stop` or `PreInvocation` hook checks the transcript step with that `step_index` and records it if it succeeded.
 - `PreInvocation` adds the reminder as a system message, at the first model call of each turn (`invocationNum` 0).
 - `Stop` asks for one continuation with the nudge. It skips continuations (`executionNum` above 0); `continuationActive` stayed false on the Stop that followed a continuation, so the script doesn't rely on it.
 
@@ -168,7 +168,7 @@ opencode plugin add @serroai/opencode
 (Not on npm yet. Until then, list the package directory in `opencode.json`: `"plugins": ["file:///path/to/clients/opencode"]`.) Then sign in with `opencode mcp auth serro`, or from `/mcps` in the TUI. The commands are `/serro-program`, `/serro-sync` and `/serro-handoff`; opencode's skills aren't slash commands, so each command sends what you typed with its skill attached, as an `@skill` mention does. The model loads `agent-exchange` and `serro-handoff` on its own; `serro-program` and `serro-sync` are user-only (`autoinvoke` off).
 
 This is an opencode 2 server plugin (`@opencode/plugin`); opencode 1 plugins don't load in 2, and this one doesn't load in 1. `index.ts` adds the MCP server and skills through opencode's transforms and feeds opencode's events to the shared hook script:
-- `tool` `execute.after` records a successful `program_join`. opencode's code mode runs MCP calls inside its `execute` tool (`tools.serro.program_join(...)`), and those calls still reach tool hooks.
+- `tool` `execute.after` records a successful `program_join` or `program_leave`. opencode's code mode runs MCP calls inside its `execute` tool (`tools.serro.program_join(...)`), and those calls still reach tool hooks.
 - `session` `prompt` works out the reminder once per user prompt, and `context` adds it as a system part to each model call in that turn.
 - `session` `experimental.idle` runs the nudge when the session would go idle, and admits it with `session.synthetic`, so the agent answers it in the same run. The hook is in the 2.3.0 plugin types but not yet in opencode's docs.
 
@@ -184,7 +184,7 @@ Tested in opencode 2.3.0 (Claude Sonnet 5.5 on Amazon Bedrock) against staging. 
 
 ## Picking the program
 
-A repo can belong to many Serro programs (monorepos especially), so nothing is stored per repo. Each session picks its program when collaboration comes up: the agent matches programs against the task, the branch and any ticket keys, and asks when more than one fits. `/serro:program` does the same on request. The hooks read the program from the agent's own `program_join` call.
+A repo can belong to many Serro programs (monorepos especially), so nothing is stored per repo. Each session picks its program when collaboration comes up: the agent matches programs against the task, the branch and any ticket keys, and asks when more than one fits. `/serro:program` does the same on request. The hooks read the program from the agent's own `program_join` call, and go quiet again once it has called `program_leave` for every program it joined.
 
 ## Developing
 
@@ -215,7 +215,7 @@ pi: `pi -e ./clients/pi` loads the package for one run. Headless runs need stdin
 
 Hermes: copy `clients/hermes` to `~/.hermes/plugins/serro`, then run `hermes plugins enable serro`. After changing the copy, run `hermes plugins disable serro` and enable it again: `hermes chat` runs in the Hermes gateway, which keeps the loaded code until then. `hermes plugins validate clients/hermes` runs the catalog's checks.
 
-The hook script is POSIX `sh` with no dependencies, so it runs on any machine with a shell. Every client except Hermes shares it: Cursor's `afterMCPExecution`, Codex's `PostToolUse`, pi's `tool_result`, Antigravity's `PostToolUse`, opencode's `execute.after` and VS Code Copilot's `PostToolUse` record each successful `program_join`; in Claude Code the script finds the call in the session transcript. Test it with `sh tests/serro-hook-joined.sh`, which also checks that the copies are identical. Hermes runs a Python port; `python3 tests/hermes-plugin.py` tests it and checks that its text matches the script's.
+The hook script is POSIX `sh` with no dependencies, so it runs on any machine with a shell. Every client except Hermes shares it: Cursor's `afterMCPExecution`, Codex's `PostToolUse`, pi's `tool_result`, Antigravity's `PostToolUse`, opencode's `execute.after`, VS Code Copilot's `PostToolUse` and Claude Code's `PostToolUse` record each successful `program_join` and `program_leave`. Test it with `sh tests/serro-hook-joined.sh`, which also checks that the copies are identical. Hermes runs a Python port; `python3 tests/hermes-plugin.py` tests it and checks that its text matches the script's.
 
 ## Layout
 
@@ -235,7 +235,7 @@ clients/cursor/                   Cursor plugin
   .cursor-plugin/plugin.json
   assets/icon.png
   mcp.json
-  hooks/hooks.json                afterMCPExecution records joins; stop nudges once
+  hooks/hooks.json                afterMCPExecution records joins and leaves; stop nudges once
   scripts/serro-hook              same script as Claude Code
   skills/{agent-exchange,serro-program,serro-sync,serro-handoff}/SKILL.md
 .agents/plugins/marketplace.json  Codex marketplace (this repo)
@@ -243,14 +243,14 @@ clients/codex/                    Codex plugin
   .codex-plugin/plugin.json
   assets/icon.png
   .mcp.json
-  hooks/hooks.json                PostToolUse records joins; prompt reminder; stop nudges once
+  hooks/hooks.json                PostToolUse records joins and leaves; prompt reminder; stop nudges once
   scripts/serro-hook              same script as the other clients
   skills/{agent-exchange,serro-program,serro-sync,serro-handoff}/SKILL.md
 .github/plugin/marketplace.json   VS Code Copilot marketplace (this repo)
 clients/agent-plugins/serro/      Agent Plugins package: Kiro, Cline, VS Code Copilot (folder name = Kiro power name)
   plugin.json
   mcp.json
-  com.github.copilot/hooks/hooks.json   VS Code Copilot only: PostToolUse records joins; prompt reminder; stop nudges once
+  com.github.copilot/hooks/hooks.json   VS Code Copilot only: PostToolUse records joins and leaves; prompt reminder; stop nudges once
   scripts/serro-hook              same script as the other clients
   skills/{agent-exchange,serro-program,serro-sync,serro-handoff}/SKILL.md
 clients/pi/                       pi package (npm @serroai/pi)
@@ -261,13 +261,13 @@ clients/pi/                       pi package (npm @serroai/pi)
 clients/hermes/                   Hermes plugin
   plugin.yaml
   after-install.md                shown after install: the hermes mcp add step
-  __init__.py                     skills; post_tool_call records joins; prompt reminder; pre_verify nudges once; post_compaction keeps joins
+  __init__.py                     skills; post_tool_call records joins and leaves; prompt reminder; pre_verify nudges once; post_compaction keeps joins
   skills/{agent-exchange,program,sync,handoff}/SKILL.md
 clients/antigravity/              Antigravity plugin
   plugin.json
   assets/icon.png
   mcp_config.json
-  hooks.json                      PostToolUse records joins; PreInvocation reminder; Stop nudges once
+  hooks.json                      PostToolUse records joins and leaves; PreInvocation reminder; Stop nudges once
   scripts/serro-hook              same script as the other clients
   skills/{agent-exchange,serro-program,serro-sync,serro-handoff}/SKILL.md
 clients/opencode/                 opencode 2 plugin (npm @serroai/opencode)

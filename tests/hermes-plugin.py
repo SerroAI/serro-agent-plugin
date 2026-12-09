@@ -110,6 +110,64 @@ ctx.hooks["post_tool_call"](tool_name=JOIN, args=ARGS, result=text, session_id="
 ctx.hooks["post_compaction"](session_id="s3", old_session_id="s1")
 check("pending nudge survives compaction", bool(ctx.hooks["pre_verify"](session_id="s3", attempt=0)), True)
 
+# Leaving: quiet once every program joined in the session has been left, back on a new join.
+LEAVE = "mcp__serro__program_leave"
+B = "5e7f9a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b"
+left = json.dumps({"ok": True, "note": "You left the room."})
+
+
+def join_as(ctx, agent):
+    ctx.hooks["post_tool_call"](tool_name=JOIN, args=ARGS, result=json.dumps({"agent_id": agent}), session_id="s1")
+
+
+def leave_as(ctx, agent, result=left, **kwargs):
+    ctx.hooks["post_tool_call"](
+        tool_name=LEAVE, args={"program_id": P, "agent_id": agent}, result=result, session_id="s1", **kwargs
+    )
+
+
+ctx = fresh()
+prompt, finish = ctx.hooks["pre_llm_call"], ctx.hooks["pre_verify"]
+join_as(ctx, A)
+leave_as(ctx, A, json.dumps({"error": "not_found", "message": "No such agent."}))
+leave_as(ctx, A, status="error")
+check("a failed leave changes nothing", prompt(session_id="s1"), {"context": reminder})
+leave_as(ctx, A, json.dumps({"result": left}))
+check("no reminder after leaving", prompt(session_id="s1"), None)
+check("no nudge after leaving", finish(session_id="s1", attempt=0), None)
+join_as(ctx, B)
+check("reminder back after joining again", prompt(session_id="s1"), {"context": reminder})
+check("nudge after joining again", bool(finish(session_id="s1", attempt=0)), True)
+check("and only one", finish(session_id="s1", attempt=0), None)
+leave_as(ctx, B)
+join_as(ctx, A)
+check("nudge comes back each time", bool(finish(session_id="s1", attempt=0)), True)
+ctx.hooks["post_compaction"](session_id="s3", old_session_id="s1")
+check("that nudge survives compaction", finish(session_id="s3", attempt=0), None)
+
+ctx = fresh()
+join_as(ctx, A)
+join_as(ctx, B)
+leave_as(ctx, B)
+leave_as(ctx, B)
+check("another agent keeps the program", ctx.hooks["pre_llm_call"](session_id="s1"), {"context": reminder})
+leave_as(ctx, A)
+check("quiet after both left", ctx.hooks["pre_llm_call"](session_id="s1"), None)
+ctx.hooks["post_compaction"](session_id="s3", old_session_id="s1")
+check("left stays left after compaction", ctx.hooks["pre_llm_call"](session_id="s3"), None)
+
+ctx = fresh()
+leave_as(ctx, A)
+join_as(ctx, B)
+check("a stray leave does not cancel a later join", ctx.hooks["pre_llm_call"](session_id="s1"), {"context": reminder})
+
+ctx = fresh()
+ctx.hooks["post_tool_call"](
+    tool_name=JOIN, args=ARGS, session_id="s1",
+    result=json.dumps({"agent_id": A, "room": [{"working_on": 'handle "error": replies'}]}),
+)
+check("join whose room mentions an error", ctx.hooks["pre_llm_call"](session_id="s1"), {"context": reminder})
+
 # The same text as serro-hook in Claude Code, which also names the skill serro:handoff.
 with tempfile.TemporaryDirectory() as state:
     with open(os.path.join(state, "joined-s1"), "w") as f:

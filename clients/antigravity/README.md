@@ -20,11 +20,11 @@ Then open `/plugin`, expand **serro** under **Installed**, and choose **Sign in*
 
 ## What the hooks do
 
-The hooks run `scripts/serro-hook`, a POSIX `sh` script, on your machine. It reads the event that Antigravity passes it and the session transcript, keeps small per-session files in the plugin's data folder, and prints text for the agent. It makes no network requests and sends nothing to Serro. It stays silent until the agent joins a Serro program in the session. Then:
+The hooks run `scripts/serro-hook`, a POSIX `sh` script, on your machine. It reads the event that Antigravity passes it and the session transcript, keeps small per-session files in the plugin's data folder, and prints text for the agent. It makes no network requests and sends nothing to Serro. It stays silent until the agent joins a Serro program in the session, and again once it has left every program it joined (`program_leave`). In between:
 
-- After a successful `program_join`, it records the program for the session. Antigravity writes the call's result to the session transcript after the hook runs, so the next hook confirms the join from there.
+- After a successful `program_join` or `program_leave`, it records it for the session. Antigravity writes the call's result to the session transcript after the hook runs, so the next hook confirms the call from there.
 - At the first model call of each turn, it reminds the agent to check the workspace for changes before relying on it.
-- When the agent is about to stop, once per session, it asks the agent whether anything should be written for other agents or handed off. The agent decides; it often writes nothing.
+- When the agent is about to stop, once per session (and once more if the agent leaves and joins again), it asks the agent whether anything should be written for other agents or handed off. The agent decides; it often writes nothing.
 
 The hooks need a POSIX `sh`. On Windows without one (Git Bash or WSL) they don't run; the skills and the MCP server still work.
 

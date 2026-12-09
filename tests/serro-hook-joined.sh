@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tests that serro-hook records a program_join only when it succeeded (Cursor,
-# Codex and Antigravity hook input), and how Codex and Antigravity sessions get
-# the reminder and nudge.
+# Tests that serro-hook records a program_join or program_leave only when it
+# succeeded, in each client's hook input, and when a session gets the reminder
+# and the nudge.
 # Run from the repo root: sh tests/serro-hook-joined.sh
 
 hook=clients/cursor/scripts/serro-hook
@@ -173,5 +173,115 @@ expect "copilot: reminder as additionalContext" '^{"additionalContext":"Serro Ag
 silent "copilot: no nudge while continuing" "$(printf '%s' "$gstop" | sed 's/"stop_hook_active":false/"stop_hook_active":true/' | sh "$hook" stop copilot)"
 expect "copilot: stop nudge, top level and in hookSpecificOutput" '^{"decision":"block","reason":"Serro: before stopping.*serro-handoff skill.*"hookSpecificOutput":{"hookEventName":"Stop","decision":"block","reason":"Serro: before stopping.*serro-handoff skill' "$(printf '%s' "$gstop" | sh "$hook" stop copilot)"
 silent "copilot: second stop is silent" "$(printf '%s' "$gstop" | sh "$hook" stop copilot)"
+
+# Leaving: both go quiet once every program joined in the session has been left,
+# and come back when one is joined again.
+B=5e7f9a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b
+Q=7c8d9e0f-1a2b-4c3d-9e4f-5a6b7c8d9e0f
+left_note="You left the room. Leases you hold stay until they expire or you release them."
+
+# join <client> <program> <agent_id> and leave <client> <program> <agent_id>
+# [ok|error]: the joined hook, with each client's input.
+join() { call "$1" program_join "{\"program_id\":\"$2\",\"role\":\"t\"}" "{\"agent_id\": \"$3\", \"protocol\": \"...\"}"; }
+leave() {
+	r="{\"ok\": true, \"note\": \"$left_note\"}"
+	[ "${4:-ok}" = error ] && r="{\"error\": \"not_found\", \"message\": \"No such agent.\"}"
+	call "$1" program_leave "{\"program_id\":\"$2\",\"agent_id\":\"$3\"}" "$r"
+}
+esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+ag_step=100
+call() { # <client> <tool> <arguments JSON> <result text>
+	text=$(esc "$4")
+	case "$1" in
+	claude) in="{\"session_id\":\"c1\",\"transcript_path\":\"$TMPDIR/none.jsonl\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__plugin_serro_serro__$2\",\"tool_input\":$3,\"tool_response\":[{\"type\":\"text\",\"text\":\"$text\"}],\"tool_use_id\":\"toolu_1\"}" ;;
+	codex | pi | opencode) in="{\"session_id\":\"c1\",\"tool_name\":\"mcp__serro__$2\",\"tool_input\":$3,\"tool_response\":{\"content\":[{\"type\":\"text\",\"text\":\"$text\"}],\"isError\":false}}" ;;
+	cursor) in="{\"conversation_id\":\"c1\",\"tool_name\":\"$2\",\"tool_input\":\"$(esc "$3")\",\"result_json\":\"$(esc "{\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}")\"}" ;;
+	copilot) in="{\"session_id\":\"c1\",\"tool_name\":\"serro-$2\",\"tool_input\":$3,\"tool_result\":{\"result_type\":\"success\",\"text_result_for_llm\":\"$text\"}}" ;;
+	antigravity)
+		ag_step=$((ag_step + 1))
+		step "$ag_step" "$text" >>"$T"
+		in="{\"conversationId\":\"c1\",\"transcriptPath\":\"$T\",\"toolCall\":{\"args\":{\"Arguments\":$3,\"ServerName\":\"serro_serro\",\"ToolName\":\"$2\"},\"id\":\"call_1\",\"name\":\"call_mcp_tool\"},\"stepIdx\":$ag_step,\"error\":\"\"}"
+		;;
+	esac
+	printf '%s' "$in" | sh "$hook" joined "$1"
+}
+reminder() { # <client>
+	case "$1" in
+	antigravity) pre c1 0 | sh "$hook" prompt antigravity ;;
+	cursor) printf '{"conversation_id":"c1"}' | sh "$hook" prompt cursor ;;
+	*) printf '{"session_id":"c1","prompt":"hi"}' | sh "$hook" prompt "$1" ;;
+	esac
+}
+stopped() { # <client>
+	case "$1" in
+	antigravity) printf '%s' "$astop" | sh "$hook" stop antigravity ;;
+	cursor) printf '{"conversation_id":"c1","status":"completed","loop_count":0}' | sh "$hook" stop cursor ;;
+	*) printf '{"session_id":"c1","stop_hook_active":false}' | sh "$hook" stop "$1" ;;
+	esac
+}
+reset() { rm -rf "$TMPDIR/serro-agent-plugin"; }
+
+for c in claude cursor codex pi opencode copilot antigravity; do
+	reset
+	join $c $P $A
+	expect "$c: reminder after a join" "joined program $P in" "$(reminder $c)"
+	leave $c $P $A error
+	expect "$c: a failed leave changes nothing" "joined program $P in" "$(reminder $c)"
+	leave $c $P $A
+	silent "$c: no reminder after leaving" "$(reminder $c)"
+	silent "$c: no nudge after leaving" "$(stopped $c)"
+	join $c $P $B
+	expect "$c: reminder back after joining again" "joined program $P in" "$(reminder $c)"
+	expect "$c: nudge after joining again" "before stopping.*program $P need" "$(stopped $c)"
+	silent "$c: and only one" "$(stopped $c)"
+done
+
+reset
+join codex $P $A
+expect "nudge before leaving" "before stopping" "$(stopped codex)"
+leave codex $P $A
+silent "quiet after a nudge and a leave" "$(stopped codex)"
+join codex $P $B
+expect "nudge comes back after joining again" "before stopping" "$(stopped codex)"
+silent "once" "$(stopped codex)"
+
+reset
+join codex $P $A
+stopped codex >/dev/null
+join codex $Q $B
+silent "another program without leaving: still one nudge" "$(stopped codex)"
+leave codex $P $A
+expect "only the program still joined is named" "joined program $Q in" "$(reminder codex)"
+leave codex $Q $B
+silent "quiet once all are left" "$(reminder codex)"
+
+reset
+join codex $P $A
+join codex $P $B
+leave codex $P $B
+expect "another agent in the same program keeps it" "joined program $P in" "$(reminder codex)"
+leave codex $P $B
+expect "leaving twice with one agent_id counts once" "joined program $P in" "$(reminder codex)"
+leave codex $P $A
+silent "quiet after both left" "$(reminder codex)"
+
+reset
+leave codex $P $A
+silent "a leave without a join stays silent" "$(reminder codex)"
+join codex $P $B
+expect "and does not cancel a later join" "joined program $P in" "$(reminder codex)"
+
+reset
+mkdir -p "$TMPDIR/serro-agent-plugin"
+echo "$P" >"$TMPDIR/serro-agent-plugin/joined-c1"
+: >"$TMPDIR/serro-agent-plugin/nudged-c1"
+silent "state from the previous version: nudge not repeated" "$(stopped codex)"
+leave codex $P $A
+silent "state from the previous version: a leave quiets it" "$(reminder codex)"
+
+# Other agents' text quoted in a join's result does not make it a failure.
+reset
+call claude program_join "{\"program_id\":\"$P\"}" "{\"agent_id\": \"$A\", \"room\": [{\"working_on\": \"handle \\\"error\\\": replies\"}]}"
+expect "claude: join whose room mentions an error" "joined program $P in" "$(reminder claude)"
 
 [ "$fails" -eq 0 ] || exit 1

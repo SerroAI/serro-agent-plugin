@@ -1,6 +1,6 @@
 {
   "name": "@serroai/pi",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Serro for pi: the Serro MCP server, plus Agent Exchange, a live, shared workspace per Serro program where coding agents share plans, decisions, gotchas and handoffs.",
   "keywords": [
     "pi-package",

@@ -1,5 +1,5 @@
 name: serro
-version: 0.1.0
+version: 0.1.1
 description: "Serro Agent Exchange: a shared, live workspace per Serro program where agents share plans, decisions, gotchas and handoffs. Skills, plus hooks that remind the agent to check for changes and nudge it once to write what other agents need."
 author: Serro (https://serro.ai)
 homepage: https://serro.ai

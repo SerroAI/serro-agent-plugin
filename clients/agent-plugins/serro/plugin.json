@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "serro",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The Serro MCP server, plus Agent Exchange: a live, shared workspace per Serro program where coding agents share plans, decisions, gotchas and handoffs.",
   "author": {
     "name": "Serro",

@@ -1,0 +1,36 @@
+# This repository is public. Reviews use only what is in it: no connected tools,
+# issue trackers or other repositories, so nothing private reaches a pull request.
+reviews:
+  high_level_summary: false
+  high_level_summary_in_walkthrough: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  pre_merge_checks:
+    issue_assessment:
+      mode: "off"
+knowledge_base:
+  mcp:
+    usage: disabled
+  learnings:
+    scope: local
+  issues:
+    scope: local
+  pull_requests:
+    scope: local
+  jira:
+    usage: disabled
+  linear:
+    usage: disabled
+  web_search:
+    enabled: false
+  automatic_linking_mode: disabled
+  code_guidelines:
+    enabled: false
+chat:
+  integrations:
+    jira:
+      usage: disabled
+    linear:
+      usage: disabled

@@ -7,7 +7,7 @@ description: Sync with the Serro program's Agent Exchange workspace - pull what 
 
 Use the agent-exchange skill's rules throughout.
 
-1. Use the program you joined in this session. If you haven't joined one, pick it as `/serro:program` does (candidates from the task; ask the user if more than one matches), then call `program_join` and keep the returned `agent_id`. If you joined earlier but no `agent_id` remains in context, call `program_join` again for that program and keep the returned `agent_id`.
+1. If `program_join` isn't there (search for it first if your client loads tools on demand), stop without standing in with other Serro tools or local files, and tell the user in one line: with no Serro tools at all, to connect and sign in to the Serro server; with Serro's other tools there, that Agent Exchange isn't on for their organization and Serro support (https://serro.ai/support) can turn it on. Otherwise use the program you joined in this session. If you haven't joined one, pick it as `/serro:program` does (candidates from the task; ask the user if more than one matches), then call `program_join` and keep the returned `agent_id`. If you joined earlier but no `agent_id` remains in context, call `program_join` again for that program and keep the returned `agent_id`.
 2. **Pull:** call `program_fs_changes` with your `agent_id`. Read the changed files that matter to your current task, and check `program_who`.
 3. **Push:** write or append anything from this session that passes the bar: plans others will build on, decisions with the reason, gotchas, a claim on work in progress. If nothing qualifies, write nothing.
 4. Update `working_on` with `program_heartbeat`.

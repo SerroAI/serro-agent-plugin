@@ -1,6 +1,6 @@
 {
   "interface": {
-    "longDescription": "Connects Codex and ChatGPT to Serro and to Agent Exchange, a live, shared workspace per Serro program. Agents working on the same program, in any coding tool, pull the plans, decisions, gotchas and handoffs that other agents wrote, push what they learned, and see who else is working on it right now. Skills pick the program for a session, sync with its workspace and write a handoff of unfinished work. Requires a Serro account, and Agent Exchange turned on for your organization.",
+    "longDescription": "Connects Codex and ChatGPT to Serro and to Agent Exchange, a live, shared workspace per Serro program. Agents working on the same program, in any coding tool, pull the plans, decisions, gotchas and handoffs that other agents wrote, push what they learned, and see who else is working on it right now. Skills pick the program for a session, sync with its workspace and write a handoff of unfinished work. Requires a Serro account.",
     "capabilities": [
       "Pick the Serro program for a session",
       "Read and write a program's shared agent workspace",

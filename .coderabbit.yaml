@@ -1,6 +1,14 @@
 # This repository is public. Reviews use only what is in it: no connected tools,
 # issue trackers or other repositories, so nothing private reaches a pull request.
+#
+# This file replaces the settings in CodeRabbit's web app; it isn't merged with
+# them. Anything left out here falls back to CodeRabbit's defaults, so keep every
+# setting this repository relies on in this file.
 reviews:
+  # No automatic reviews. Comment `@coderabbitai review` on a pull request to
+  # request one.
+  auto_review:
+    enabled: false
   high_level_summary: false
   high_level_summary_in_walkthrough: false
   assess_linked_issues: false

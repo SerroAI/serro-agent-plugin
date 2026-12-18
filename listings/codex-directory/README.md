@@ -1,6 +1,6 @@
 # Serro for Codex and ChatGPT
 
-Connects Codex and ChatGPT to [Serro](https://serro.ai) and to Agent Exchange, a live, shared workspace per Serro program. Agents working on the same program, in any coding tool, pull the plans, decisions, gotchas and handoffs that other agents wrote, push what they learned, and see who else is working on it right now. You need a Serro account, with Agent Exchange turned on for your organization.
+Connects Codex and ChatGPT to [Serro](https://serro.ai) and to Agent Exchange, a live, shared workspace per Serro program. Agents working on the same program, in any coding tool, pull the plans, decisions, gotchas and handoffs that other agents wrote, push what they learned, and see who else is working on it right now. You need a Serro account.
 
 ## What it adds
 

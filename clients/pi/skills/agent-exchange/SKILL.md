@@ -49,7 +49,7 @@ Follow the workspace's `README.md` if it has a layout. Otherwise:
 
 ## Reading long files
 
-A long file comes in parts. While `program_fs_read` returns `truncated: true`, call it again with `offset` set to the `next_offset` it gave you, or to the line after the last one you got.
+A long file comes in parts. While `program_fs_read` returns `truncated: true`, make the next read its `hint` gives. If there is no `hint`, set `offset` to the line after the last one you got.
 
 ## Writing safely
 

@@ -122,7 +122,8 @@ def join_as(ctx, agent):
 
 def leave_as(ctx, agent, result=left, **kwargs):
     ctx.hooks["post_tool_call"](
-        tool_name=LEAVE, args={"program_id": P, "agent_id": agent}, result=result, session_id="s1", **kwargs
+        tool_name=LEAVE, args={"program_id": P, **({"agent_id": agent} if agent else {})},
+        result=result, session_id="s1", **kwargs
     )
 
 
@@ -155,6 +156,31 @@ leave_as(ctx, A)
 check("quiet after both left", ctx.hooks["pre_llm_call"](session_id="s1"), None)
 ctx.hooks["post_compaction"](session_id="s3", old_session_id="s1")
 check("left stays left after compaction", ctx.hooks["pre_llm_call"](session_id="s3"), None)
+
+# Serro gives an agent that joins again its old agent_id, and accepts a leave without one.
+for how, agent in (("with", A), ("without", None)):
+    ctx = fresh()
+    prompt = ctx.hooks["pre_llm_call"]
+    join_as(ctx, A)
+    join_as(ctx, A)
+    leave_as(ctx, agent)
+    check(f"joining again before leaving counts once, left {how} an agent_id", prompt(session_id="s1"), None)
+    join_as(ctx, A)
+    check(f"the same agent can come back, left {how} an agent_id", prompt(session_id="s1"), {"context": reminder})
+    leave_as(ctx, agent)
+    check(f"and leave again, {how} an agent_id", prompt(session_id="s1"), None)
+for last in (A, B, None):
+    ctx = fresh()
+    join_as(ctx, A)
+    join_as(ctx, B)
+    leave_as(ctx, None)
+    check("one of two leaving without an agent_id", ctx.hooks["pre_llm_call"](session_id="s1"), {"context": reminder})
+    leave_as(ctx, last)
+    check(f"quiet once the other left too ({last})", ctx.hooks["pre_llm_call"](session_id="s1"), None)
+ctx = fresh()
+(data / "joined-s1").write_text(P + "\n")
+leave_as(ctx, None)
+check("state from the previous version", ctx.hooks["pre_llm_call"](session_id="s1"), None)
 
 ctx = fresh()
 leave_as(ctx, A)

@@ -48,7 +48,7 @@ for note in "program_id: $O" "\\\\\\\"program_id\\\\\\\": \\\\\\\"$O\\\\\\\""; d
 	rm -rf "$TMPDIR/serro-agent-plugin"
 	printf '%s' "$start,\"tool_input\":\"{\\\"working_on\\\":\\\"$note\\\",\\\"program_id\\\":\\\"$P\\\"}\",\"result_json\":\"{\\\"agent_id\\\":\\\"$A\\\"}\"}" | sh "$hook" joined cursor
 	got=$(cat "$TMPDIR/serro-agent-plugin/joined-c1" 2>/dev/null)
-	if [ "$got" = "$P" ]; then echo "ok    program from its key, not working_on ($note)"; else echo "FAIL  working_on ($note): got '$got'"; fails=$((fails + 1)); fi
+	if [ "$got" = "$P $A" ]; then echo "ok    program from its key, not working_on ($note)"; else echo "FAIL  working_on ($note): got '$got'"; fails=$((fails + 1)); fi
 done
 check "agent_id not a UUID" skipped \
 	"$start,$args,\"result_json\":\"{\\\"agent_id\\\":\\\"deadbeef-not-a-uuid\\\"}\"}"
@@ -135,7 +135,7 @@ for where in before after; do
 	printf '%s' "$in,\"stepIdx\":2,\"error\":\"\"}" | sh "$hook" joined antigravity
 	pre c1 5 | sh "$hook" prompt antigravity >/dev/null
 	got=$(cat "$TMPDIR/serro-agent-plugin/joined-c1" 2>/dev/null)
-	if [ "$got" = "$P" ]; then echo "ok    antigravity: program from the arguments, user message $where"; else echo "FAIL  antigravity: user message $where: got '$got'"; fails=$((fails + 1)); fi
+	if [ "$got" = "$P $A" ]; then echo "ok    antigravity: program from the arguments, user message $where"; else echo "FAIL  antigravity: user message $where: got '$got'"; fails=$((fails + 1)); fi
 done
 
 # Nor from another argument that mentions one, quoted or not, before the key.
@@ -145,7 +145,7 @@ for note in "program_id: $O" '\"program_id\": \"'"$O"'\"'; do
 	ajoin "$note" | sh "$hook" joined antigravity
 	pre c1 5 | sh "$hook" prompt antigravity >/dev/null
 	got=$(cat "$TMPDIR/serro-agent-plugin/joined-c1" 2>/dev/null)
-	if [ "$got" = "$P" ]; then echo "ok    antigravity: program from its key, not working_on ($note)"; else echo "FAIL  antigravity: working_on ($note): got '$got'"; fails=$((fails + 1)); fi
+	if [ "$got" = "$P $A" ]; then echo "ok    antigravity: program from its key, not working_on ($note)"; else echo "FAIL  antigravity: working_on ($note): got '$got'"; fails=$((fails + 1)); fi
 done
 
 # After an Antigravity join: a reminder at each turn's first model call, one nudge.
@@ -180,13 +180,14 @@ B=5e7f9a1b-2c3d-4e5f-8a9b-0c1d2e3f4a5b
 Q=7c8d9e0f-1a2b-4c3d-9e4f-5a6b7c8d9e0f
 left_note="You left the room. Leases you hold stay until they expire or you release them."
 
-# join <client> <program> <agent_id> and leave <client> <program> <agent_id>
+# join <client> <program> <agent_id> and leave <client> <program> <agent_id or "">
 # [ok|error]: the joined hook, with each client's input.
 join() { call "$1" program_join "{\"program_id\":\"$2\",\"role\":\"t\"}" "{\"agent_id\": \"$3\", \"protocol\": \"...\"}"; }
 leave() {
 	r="{\"ok\": true, \"note\": \"$left_note\"}"
 	[ "${4:-ok}" = error ] && r="{\"error\": \"not_found\", \"message\": \"No such agent.\"}"
-	call "$1" program_leave "{\"program_id\":\"$2\",\"agent_id\":\"$3\"}" "$r"
+	if [ -n "$3" ]; then id=",\"agent_id\":\"$3\""; else id=""; fi
+	call "$1" program_leave "{\"program_id\":\"$2\"$id}" "$r"
 }
 esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 ag_step=100
@@ -234,6 +235,12 @@ for c in claude cursor codex pi opencode copilot antigravity; do
 	expect "$c: reminder back after joining again" "joined program $P in" "$(reminder $c)"
 	expect "$c: nudge after joining again" "before stopping.*program $P need" "$(stopped $c)"
 	silent "$c: and only one" "$(stopped $c)"
+	leave $c $P "" error
+	expect "$c: a failed leave without an agent_id changes nothing" "joined program $P in" "$(reminder $c)"
+	leave $c $P ""
+	silent "$c: no reminder after leaving without an agent_id" "$(reminder $c)"
+	join $c $P $B
+	expect "$c: reminder back after that" "joined program $P in" "$(reminder $c)"
 done
 
 reset
@@ -265,6 +272,31 @@ expect "leaving twice with one agent_id counts once" "joined program $P in" "$(r
 leave codex $P $A
 silent "quiet after both left" "$(reminder codex)"
 
+# Serro gives an agent that joins again its old agent_id.
+for id in "$A" ""; do
+	how=${id:+with its agent_id}; how=${how:-without an agent_id}
+	reset
+	join codex $P $A
+	join codex $P $A
+	leave codex $P "$id"
+	silent "joining again before leaving counts once, left $how" "$(reminder codex)"
+	join codex $P $A
+	expect "the same agent can come back, left $how" "joined program $P in" "$(reminder codex)"
+	leave codex $P "$id"
+	silent "and leave again, $how" "$(reminder codex)"
+done
+
+# A leave without an agent_id doesn't say which of two agents it was.
+for last in $A $B ""; do
+	reset
+	join codex $P $A
+	join codex $P $B
+	leave codex $P ""
+	expect "one of two agents leaving without an agent_id keeps the program" "joined program $P in" "$(reminder codex)"
+	leave codex $P "$last"
+	silent "quiet once the other left too (${last:-no agent_id})" "$(reminder codex)"
+done
+
 reset
 leave codex $P $A
 silent "a leave without a join stays silent" "$(reminder codex)"
@@ -278,6 +310,9 @@ echo "$P" >"$TMPDIR/serro-agent-plugin/joined-c1"
 silent "state from the previous version: nudge not repeated" "$(stopped codex)"
 leave codex $P $A
 silent "state from the previous version: a leave quiets it" "$(reminder codex)"
+echo "$P" >"$TMPDIR/serro-agent-plugin/joined-c1"
+leave codex $P ""
+silent "state from the previous version: so does one without an agent_id" "$(reminder codex)"
 
 # Other agents' text quoted in a join's result does not make it a failure.
 reset

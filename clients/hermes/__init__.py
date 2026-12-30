@@ -31,7 +31,7 @@ ID = re.compile(r"[0-9A-Fa-f-]{36}")
 # without isError. The result is text, often JSON inside a JSON string, so quotes may be
 # escaped.
 UUID = r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}"
-AGENT_ID = re.compile(r'\\*"agent_id\\*"\s*:\s*\\*"' + UUID + r'\\*"')
+AGENT_ID = re.compile(r'\\*"agent_id\\*"\s*:\s*\\*"(' + UUID + r')\\*"')
 ERROR = re.compile(r'\\*"error\\*"\s*:')
 IS_ERROR = re.compile(r'\\*"isError\\*"\s*:\s*true')
 OK = re.compile(r'\\*"ok\\*"\s*:\s*true')
@@ -52,9 +52,11 @@ NUDGE = (
 
 
 # State, as serro-hook keeps it: joined-<session> lists what happened in a session, one
-# line each, in order ("<program_id>" for a join, "left <program_id> <agent_id>" for a
-# leave), and nudged-<session> marks the nudge as sent. Separate files per session,
-# appended or created atomically, so concurrent Hermes processes can't undo each other.
+# line each, in order ("<program_id> <agent_id>" for a join, "left <program_id>
+# <agent_id>" for a leave, without the agent_id when the call didn't pass one; joins from
+# 0.1.2 and earlier have none either), and nudged-<session> marks the nudge as sent.
+# Separate files per session, appended or created atomically, so concurrent Hermes
+# processes can't undo each other.
 def state_file(kind: str, session_id: str) -> Path | None:
     session = re.sub(r"[^A-Za-z0-9_-]", "-", session_id or "")
     return plugin_data_dir("serro") / f"{kind}-{session}" if session else None
@@ -63,26 +65,39 @@ def state_file(kind: str, session_id: str) -> Path | None:
 def active(session_id: str) -> tuple[int, str]:
     """The programs still joined, and the times the session went from no program to some.
 
-    A leave takes back one join of its program, so a program that another agent of the
-    session also joined stays listed."""
+    A program stays listed while an agent of the session is still in it. An agent that
+    joins again counts once. A leave without an agent_id is some agent in the program, so
+    it only lowers the number still in."""
     joins = state_file("joined", session_id)
     if not joins or not joins.is_file():
         return 0, ""
-    count: dict[str, int] = {}
-    gone: set[str] = set()
+    here: dict[str, list[str]] = {}  # the agents in each program; "" for a join without an id
+    unnamed: dict[str, int] = {}  # leaves of agents still in `here`
     rounds = 0
     for line in joins.read_text().splitlines():
         words = line.split()
         if words[:1] == ["left"]:
-            _, program, agent = words
-            if agent not in gone and count.get(program):
-                count[program] -= 1
-            gone.add(agent)
+            program, agent = words[1], "".join(words[2:3])
+            agents = here.get(program)
+            if not agents:
+                continue
+            if not agent:
+                unnamed[program] = unnamed.get(program, 0) + 1
+            elif agent in agents:
+                agents.remove(agent)
+            elif "" in agents:
+                agents.remove("")
+            if len(agents) <= unnamed.get(program, 0):
+                del here[program]
+                unnamed.pop(program, None)
         elif words:
-            if not any(count.values()):
+            program, agent = words[0], "".join(words[1:2])
+            if not here:
                 rounds += 1
-            count[words[0]] = count.get(words[0], 0) + 1
-    return rounds, ", ".join(sorted(program for program, n in count.items() if n))
+            agents = here.setdefault(program, [])
+            if not agent or agent not in agents:
+                agents.append(agent)
+    return rounds, ", ".join(sorted(here))
 
 
 def nudge_marker(session_id: str, round_: int) -> Path:
@@ -148,12 +163,12 @@ def register(ctx):
         if call[1] == "join":
             # A join's result goes on to quote other agents, so only what comes before
             # its agent_id can mark it as an error.
-            ok = AGENT_ID.search(text) and not ERROR.search(text.split("agent_id")[0])
-            record = program
+            ok = not ERROR.search(text.split("agent_id")[0]) and AGENT_ID.search(text)
+            record = f"{program} {ok[1]}" if ok else ""
         else:
             agent = arg("agent_id")
-            ok = agent and OK.search(text) and not ERROR.search(text)
-            record = f"left {program} {agent}"
+            ok = OK.search(text) and not ERROR.search(text)
+            record = f"left {program} {agent}" if agent else f"left {program}"
         if ok and program:
             with open(joins, "a") as f:
                 f.write(record + "\n")

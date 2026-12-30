@@ -19,7 +19,9 @@
 # programs.
 #
 # State, per session: joined-<session> lists what happened, one line each, in
-# order: "<program_id>" for a join, "left <program_id> <agent_id>" for a leave.
+# order: "<program_id> <agent_id>" for a join, "left <program_id> <agent_id>" for a
+# leave, without the agent_id when the call didn't pass one (Serro then finds the
+# agent itself). Joins recorded by 0.1.2 and earlier have no agent_id either.
 # beat-<session> is touched at each program_* call and each heartbeat reminder.
 
 event="$1"
@@ -81,6 +83,17 @@ succeeded() { # <state line> <result>
 		! printf '%s' "$2" | grep -q '\\*"isError\\*"[[:space:]]*:[[:space:]]*true'
 }
 
+# Adds a successful call to joined-<session>. A join gets the agent_id its result
+# gives, the first one there: an agent that joins again keeps its id.
+record_call() { # <state line> <result>
+	case "$1" in
+	left\ *) echo "$1" ;;
+	*) echo "$1 $(printf '%s' "$2" |
+		grep -oE '"agent_id\\*"[[:space:]]*:[[:space:]]*\\*"[0-9A-Fa-f-]{36}' |
+		head -n 1 | grep -oE '[0-9A-Fa-f-]{36}$')" ;;
+	esac >>"$joins"
+}
+
 # Whether the hook input is a call of the MCP tool $1. tool_input may be an
 # object or a JSON string. Antigravity calls MCP tools through call_mcp_tool,
 # naming the tool in toolCall.args.ToolName.
@@ -112,8 +125,8 @@ if [ "$event" = joined ]; then
 	elif called program_leave; then
 		program=$(argument program_id)
 		agent=$(argument agent_id)
-		[ -n "$program" ] && [ -n "$agent" ] || exit 0
-		record="left $program $agent"
+		[ -n "$program" ] || exit 0
+		record="left $program${agent:+ $agent}"
 	else
 		exit 0
 	fi
@@ -139,7 +152,7 @@ if [ "$event" = joined ]; then
 		# Also here, not only in working: Claude Code runs both hooks on the join at
 		# once, and working stays out of it when it runs before the join is recorded.
 		: >"$beat"
-		echo "$record" >>"$joins"
+		record_call "$record" "$result"
 	fi
 	exit 0
 fi
@@ -153,20 +166,34 @@ if [ -s "$pending" ]; then
 		if [ -z "$result" ]; then
 			echo "$step $record"
 		elif succeeded "$record" "$result"; then
-			echo "$record" >>"$joins"
+			record_call "$record" "$result"
 		fi
 	done <"$pending" >"$pending.new"
 	mv "$pending.new" "$pending"
 fi
 
-# The programs still joined, replaying joined-<session>. A leave takes back one
-# join of its program, so a program that another agent of this session also
-# joined stays listed. The round counts the times the session went from no
-# program to some.
+# The programs still joined, replaying joined-<session>: those with an agent of
+# this session still in. An agent that joins again counts once. A leave without an
+# agent_id is some agent in the program, so it only lowers the number still in. The
+# round counts the times the session went from no program to some.
 active=$([ -f "$joins" ] && awk '
-	$1 == "left" { if (!gone[$3]++ && n[$2]) { n[$2]--; total-- }; next }
-	NF { if (!total++) round++; n[$1]++ }
-	END { for (p in n) if (n[p]) print round, p }
+	$1 == "left" {
+		p = $2
+		if (!on[p]) next
+		if ($3 == "") unnamed[p]++
+		else if ((p, times[p], $3) in here) { delete here[p, times[p], $3]; size[p]-- }
+		else if (old[p]) { old[p]--; size[p]-- }
+		else next
+		if (size[p] <= unnamed[p]) { on[p] = size[p] = unnamed[p] = old[p] = 0; times[p]++; total-- }
+		next
+	}
+	NF {
+		p = $1
+		if (!on[p]) { on[p] = 1; if (!total++) round++ }
+		if ($2 == "") { old[p]++; size[p]++ }
+		else if (!((p, times[p], $2) in here)) { here[p, times[p], $2] = 1; size[p]++ }
+	}
+	END { for (p in on) if (on[p]) print round, p }
 ' "$joins" | sort -k 2)
 [ -n "$active" ] || exit 0
 round=${active%% *}

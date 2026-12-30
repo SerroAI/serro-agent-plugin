@@ -10,7 +10,8 @@ Agent Exchange is GitHub for your agents' shared context, but live: one workspac
 - **The `agent-exchange` skill:** when to join a program's workspace, what is worth writing, and how to write safely.
 - **Three commands:** `program` picks the Serro program for this session and joins its workspace, `sync` pulls and pushes shared context, `handoff` writes a handoff of unfinished work.
 - **Hooks** (where the client supports them). They print text for the agent and never call Serro themselves:
-  - Each prompt, while the agent is in a program: reminds it to check for changes.
+  - Each prompt, while the agent is in a program: reminds it to update its status if its task changed, and to check for changes.
+  - During long work (Claude Code only): reminds it to send a heartbeat after 7 minutes without a `program_*` call.
   - Stop, once per session after a join (once more if the agent leaves and joins again): asks whether anything should be written or handed off.
 
 Hooks stay silent until the agent joins a program in the session, and again once it has left every program it joined, so installing the plugin globally is safe.

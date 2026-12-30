@@ -284,4 +284,29 @@ reset
 call claude program_join "{\"program_id\":\"$P\"}" "{\"agent_id\": \"$A\", \"room\": [{\"working_on\": \"handle \\\"error\\\": replies\"}]}"
 expect "claude: join whose room mentions an error" "joined program $P in" "$(reminder claude)"
 
+# During long work, Claude Code's working hook asks for a heartbeat once the last
+# program_* call is 7 minutes old.
+beat="$TMPDIR/serro-agent-plugin/beat-c1"
+working() { # <tool> [extra leading fields]
+	printf '{"session_id":"c1",%s"hook_event_name":"PostToolUse","tool_name":"%s","tool_input":{"command":"x"},"tool_response":{"session_id":"other","agent_id":"z"}}' "$2" "$1" | sh "$hook" working
+}
+old() { touch -t 202001010000 "$beat"; }
+reset
+silent "working: silent before a join" "$(working Bash)"
+join claude $P $A
+working mcp__serro__program_join
+silent "working: silent right after a join" "$(working Bash)"
+old
+silent "working: silent for a sub-agent" "$(working Bash '"agent_id":"sub1",')"
+expect "working: heartbeat reminder when stale" '^{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Serro Agent Exchange: .*program_heartbeat' "$(working Bash)"
+silent "working: not again right away" "$(working Bash)"
+old
+silent "working: a program_* call is itself silent" "$(working mcp__serro__program_heartbeat)"
+silent "working: and counts as a heartbeat" "$(working Bash)"
+old
+leave claude $P $A
+silent "working: silent after leaving" "$(working Bash)"
+join claude $P $B
+expect "prompt reminder asks for a status update" "program_heartbeat with working_on" "$(reminder claude)"
+
 [ "$fails" -eq 0 ] || exit 1

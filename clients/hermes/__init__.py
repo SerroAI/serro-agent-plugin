@@ -39,6 +39,8 @@ OK = re.compile(r'\\*"ok\\*"\s*:\s*true')
 # The same text as scripts/serro-hook (tests/hermes-plugin.py checks).
 REMINDER = (
     "Serro Agent Exchange: you joined program {programs} in this session. "
+    "If this prompt starts a new task or changes your focus, first call program_heartbeat with working_on "
+    "set to one line on it: people and other agents see that status. "
     "Check program_fs_changes before relying on shared workspace state."
 )
 NUDGE = (

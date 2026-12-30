@@ -6,6 +6,11 @@
         "hooks": [
           { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/serro-hook\" joined" }
         ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/serro-hook\" working" }
+        ]
       }
     ],
     "UserPromptSubmit": [

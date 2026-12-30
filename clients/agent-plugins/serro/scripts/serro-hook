@@ -2,11 +2,15 @@
 # Serro agent plugin hook. Prints context for the agent and never calls Serro:
 # the agent does the work over its own authenticated MCP connection.
 #
-# Usage: serro-hook joined|prompt|stop [claude|cursor|codex|pi|antigravity|opencode|copilot]   (hook input JSON on stdin)
+# Usage: serro-hook joined|prompt|working|stop
+#        [claude|cursor|codex|pi|antigravity|opencode|copilot]   (hook input JSON on stdin)
 #
 #   joined  after an MCP tool call: records a successful program_join or
 #           program_leave
-#   prompt  before each prompt: reminds the agent to check for changes
+#   prompt  before each prompt: reminds the agent to update its status and check
+#           for changes
+#   working after every tool call (Claude Code only): reminds the agent to send a
+#           heartbeat when it has made no program_* call for a while
 #   stop    when the agent stops: nudges it once to write or hand off
 #
 # Silent until the agent has joined a Serro program in this session, and again
@@ -16,10 +20,14 @@
 #
 # State, per session: joined-<session> lists what happened, one line each, in
 # order: "<program_id>" for a join, "left <program_id> <agent_id>" for a leave.
+# beat-<session> is touched at each program_* call and each heartbeat reminder.
 
 event="$1"
 client="${2:-claude}"
 input=$(tr '\n' ' ')
+# This runs on every tool call: keep only what comes before the tool's arguments
+# and output, which can be large and can quote any of these fields.
+[ "$event" = working ] && input=${input%%\"tool_input\"*}
 
 # Value of a flat string field in the hook input.
 field() {
@@ -36,6 +44,21 @@ state=${CLAUDE_PLUGIN_DATA:-${PLUGIN_DATA:-${TMPDIR:-/tmp}/serro-agent-plugin}}
 mkdir -p "$state" 2>/dev/null
 joins="$state/joined-$session"
 pending="$state/pending-$session"
+beat="$state/beat-$session"
+
+if [ "$event" = working ]; then
+	[ -f "$joins" ] || exit 0
+	# A sub-agent's calls say nothing about the main agent's presence.
+	[ -z "$(field agent_id)" ] || exit 0
+	case "$(field tool_name)" in
+	mcp__*__program_*)
+		: >"$beat"
+		exit 0
+		;;
+	esac
+	# Presence lapses after 10 minutes without a program_* call; remind at 7.
+	[ -z "$(find "$beat" -mmin -7 2>/dev/null)" ] || exit 0
+fi
 
 # Only a successful call counts: a join must return an "agent_id" key with a
 # UUID value, a leave "ok": true. Serro reports failures as {"error": ...,
@@ -112,7 +135,12 @@ if [ "$event" = joined ]; then
 		sed -n 's/.*"result_json"[[:space:]]*:[[:space:]]*"\([^"\\]*\(\\.[^"\\]*\)*\)".*/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_response"[[:space:]]*:\(.*\)/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_result"[[:space:]]*:\(.*\)/\1/p')
-	succeeded "$record" "$result" && echo "$record" >>"$joins"
+	if succeeded "$record" "$result"; then
+		# Also here, not only in working: Claude Code runs both hooks on the join at
+		# once, and working stays out of it when it runs before the join is recorded.
+		: >"$beat"
+		echo "$record" >>"$joins"
+	fi
 	exit 0
 fi
 
@@ -151,7 +179,7 @@ esac
 
 case "$event" in
 prompt)
-	reminder="Serro Agent Exchange: you joined program $programs in this session. Check program_fs_changes before relying on shared workspace state."
+	reminder="Serro Agent Exchange: you joined program $programs in this session. If this prompt starts a new task or changes your focus, first call program_heartbeat with working_on set to one line on it: people and other agents see that status. Check program_fs_changes before relying on shared workspace state."
 	case "$client" in
 	antigravity)
 		# PreInvocation runs before every model call; remind once, at the turn's first.
@@ -163,6 +191,11 @@ prompt)
 	copilot) printf '{"additionalContext":"%s","hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"%s"}}\n' "$reminder" "$reminder" ;;
 	*) echo "$reminder" ;;
 	esac
+	;;
+working)
+	: >"$beat"
+	printf '{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"%s"}}\n' \
+		"Serro Agent Exchange: no program_* call in the last few minutes, and your presence in program $programs lapses after 10. Call program_heartbeat now, with a new working_on if your status has changed, then carry on."
 	;;
 stop)
 	# Never while already continuing from a nudge, and only after a normal finish.

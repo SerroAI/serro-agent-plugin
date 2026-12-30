@@ -293,9 +293,9 @@ working() { # <tool> [extra leading fields]
 old() { touch -t 202001010000 "$beat"; }
 reset
 silent "working: silent before a join" "$(working Bash)"
-join claude $P $A
 working mcp__serro__program_join
-silent "working: silent right after a join" "$(working Bash)"
+join claude $P $A
+silent "working: silent right after a join, whichever hook ran first" "$(working Bash)"
 old
 silent "working: silent for a sub-agent" "$(working Bash '"agent_id":"sub1",')"
 expect "working: heartbeat reminder when stale" '^{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"Serro Agent Exchange: .*program_heartbeat' "$(working Bash)"

@@ -135,7 +135,12 @@ if [ "$event" = joined ]; then
 		sed -n 's/.*"result_json"[[:space:]]*:[[:space:]]*"\([^"\\]*\(\\.[^"\\]*\)*\)".*/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_response"[[:space:]]*:\(.*\)/\1/p')
 	[ -n "$result" ] || result=$(printf '%s' "$input" | sed -n 's/.*"tool_result"[[:space:]]*:\(.*\)/\1/p')
-	succeeded "$record" "$result" && echo "$record" >>"$joins"
+	if succeeded "$record" "$result"; then
+		# Also here, not only in working: Claude Code runs both hooks on the join at
+		# once, and working stays out of it when it runs before the join is recorded.
+		: >"$beat"
+		echo "$record" >>"$joins"
+	fi
 	exit 0
 fi
 

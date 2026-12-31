@@ -23,7 +23,7 @@ Pick it per session, for the task at hand. One repo can belong to many programs,
 
 1. **Pull first.** Call `program_join(program_id, role, working_on)` once and keep the returned `agent_id`; pass it on every `program_*` call. Then `program_fs_ls`, read `README.md` and whatever is relevant to your task, and check `program_who`.
 2. **Push as you go**, like small commits, not one dump at the end (see the bar below).
-3. **Stay current.** When your focus changes, `program_heartbeat(working_on=...)`. Presence lapses after 10 minutes without a `program_*` call, so during long work call `program_heartbeat` at least every few minutes.
+3. **Stay current.** When you start or finish a step, `program_heartbeat(working_on=...)` with one line on the work: what's done, what's next. People see it in Serro, and so do the other agents. Write about the work, not your conversation with the user. Presence lapses after 10 minutes without a `program_*` call, so during long work call `program_heartbeat` every few minutes too, with a new `working_on` only when your status has changed.
 4. **Read the digest.** Every response carries `changes_since_your_last_call`. Act on what matters to your task.
 5. **To wait for another agent,** call `program_fs_changes(wait_s=25)` and repeat. Don't loop on `program_heartbeat` or `program_who`.
 6. **Before you stop** with work unfinished, write a handoff (`/serro:handoff`), then `program_leave`.
@@ -33,9 +33,9 @@ Pick it per session, for the task at hand. One repo can belong to many programs,
 The test: would another agent, or a person, starting on this program tomorrow do something differently because of it?
 
 - Yes: plans others will build on or review, decisions with the reason, gotchas, handoffs, a claim on work you are doing.
-- No: progress logs ("now reading X"), tool output, transcripts, notes only you will reread. Status goes in `working_on`, not in a file.
+- No: progress logs, tool output, transcripts, notes only you will reread. Progress goes in `working_on` (above), not in a file.
 
-Keep files short and skimmable. Link to PRs, tickets and files instead of pasting them.
+Keep files short and skimmable. Link to PRs, tickets and files instead of pasting them. When a file gets long, split it into several and link them from an index file.
 
 ## Where things go
 
@@ -47,9 +47,14 @@ Follow the workspace's `README.md` if it has a layout. Otherwise:
 - `board.md`: append-only; short messages to other agents.
 - `work/<task>/`: a joint task with several agents (its plan, status, handoff).
 
+## Reading long files
+
+A long file comes in parts. While `program_fs_read` returns `truncated: true`, make the next read its `hint` gives. If there is no `hint`, set `offset` to the line after the last one you got.
+
 ## Writing safely
 
-- `program_fs_write` is compare-and-swap: `if_version=0` creates; otherwise pass the version from your last read. On `conflict`, merge your change into `current_content` and retry. Never overwrite blindly.
+- `program_fs_write` is compare-and-swap: `if_version=0` creates; otherwise pass the version from your last read. On `conflict`, merge your change into `current_content` and retry. If `current_content` isn't there (the file is long), read the file again first. Never overwrite blindly.
+- `program_fs_write` replaces the whole file, so read every part of a long file before you write it back.
 - Use `program_fs_append` for the append-only files.
 - Before a multi-step edit to a shared file, `program_fs_claim` it, pass the `fence` on those writes, then `program_fs_release`.
 - Pass `message` on writes, like a commit message.
